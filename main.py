@@ -1,9 +1,8 @@
-
 import sys
-from PySide6.QtCore import Qt, QTimer, QSettings
+from PySide6.QtCore import Qt, QTimer, QSettings, QPropertyAnimation, QEasingCurve, QSize
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QLabel, QLineEdit, QSpinBox,
+    QApplication, QWidget, QFrame, QLabel, QLineEdit, QSpinBox,
     QVBoxLayout, QHBoxLayout, QToolButton,
     QSystemTrayIcon, QMenu
 )
@@ -12,10 +11,27 @@ class TimerWindow(QWidget):
     def __init__(self):
         super().__init__()
 
+        self.setObjectName("TimerWindow")
+        self.setAttribute(Qt.WA_TranslucentBackground)
         self.settings = QSettings("FloatingTimer", "FloatingTimer")
         self.running = False
         self.remaining = 25 * 60
         self.drag_pos = None
+        self.press_pos = None
+        self.is_compact = False
+        self.is_hovered = False
+
+        self.opacity_anim = QPropertyAnimation(self, b"windowOpacity")
+        self.opacity_anim.setDuration(150)
+        self.opacity_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        self.size_anim = QPropertyAnimation(self, b"size")
+        self.size_anim.setDuration(220)
+        self.size_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        self.auto_collapse_timer = QTimer(self)
+        self.auto_collapse_timer.setSingleShot(True)
+        self.auto_collapse_timer.timeout.connect(self.on_auto_collapse_timeout)
 
         self.setWindowFlags(
             Qt.Window |
@@ -25,6 +41,13 @@ class TimerWindow(QWidget):
 
         self.resize(340, 170)
 
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.card = QFrame()
+        self.card.setObjectName("Card")
+        root_layout.addWidget(self.card)
+
         self.task = QLineEdit()
         self.task.setPlaceholderText("Task name...")
 
@@ -32,13 +55,17 @@ class TimerWindow(QWidget):
         self.close_btn.setText("✕")
         self.close_btn.clicked.connect(self.real_quit)
 
-        title = QHBoxLayout()
+        self.title_widget = QWidget()
+        self.title_widget.setObjectName("title_widget")
+        title = QHBoxLayout(self.title_widget)
+        title.setContentsMargins(0, 0, 0, 0)
         title.addWidget(self.task)
         title.addWidget(self.close_btn)
 
         self.time = QLabel("25:00")
         self.time.setAlignment(Qt.AlignCenter)
         self.time.setStyleSheet("font-size:46px;font-weight:700;")
+        self.time.setAttribute(Qt.WA_TransparentForMouseEvents, True)
 
         self.start_btn = QToolButton()
         self.start_btn.setText("▶")
@@ -51,30 +78,38 @@ class TimerWindow(QWidget):
         self.minutes.setSuffix(" min")
         self.minutes.setValue(25)
 
-        controls = QHBoxLayout()
+        self.controls_widget = QWidget()
+        self.controls_widget.setObjectName("controls_widget")
+        controls = QHBoxLayout(self.controls_widget)
+        controls.setContentsMargins(0, 0, 0, 0)
         controls.addWidget(self.start_btn)
         controls.addWidget(self.reset_btn)
         controls.addStretch()
         controls.addWidget(self.minutes)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12,12,12,12)
-        layout.addLayout(title)
-        layout.addWidget(self.time)
-        layout.addLayout(controls)
+        self.main_layout = QVBoxLayout(self.card)
+        self.main_layout.setContentsMargins(12,12,12,12)
+        self.main_layout.addWidget(self.title_widget)
+        self.main_layout.addWidget(self.time)
+        self.main_layout.addWidget(self.controls_widget)
 
-        self.setStyleSheet("""
-        QWidget{
+        self.card.setStyleSheet("""
+        #Card {
             background:#232629;
             color:white;
             border:1px solid #4c566a;
             border-radius:14px;
+        }
+        #title_widget, #controls_widget {
+            background: transparent;
+            border: none;
         }
         QLineEdit,QSpinBox{
             background:#31363b;
             border:1px solid #555;
             border-radius:8px;
             padding:6px;
+            color: white;
         }
         QToolButton{
             background:transparent;
@@ -123,6 +158,106 @@ class TimerWindow(QWidget):
         self.settings.setValue("mins", self.minutes.value())
         self.settings.setValue("pos", self.pos())
 
+    def set_compact_mode(self, compact: bool):
+        self.is_compact = compact
+        if self.auto_collapse_timer.isActive():
+            self.auto_collapse_timer.stop()
+
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        self.size_anim.stop()
+        self.size_anim.setStartValue(self.size())
+
+        if compact:
+            self.title_widget.hide()
+            self.controls_widget.hide()
+            self.main_layout.setContentsMargins(6, 4, 6, 4)
+            self.main_layout.setSpacing(0)
+            self.time.setStyleSheet("font-size:24px;font-weight:700;")
+            self.card.setStyleSheet("""
+            #Card {
+                background:#232629;
+                color:white;
+                border:1px solid #4c566a;
+                border-radius:22px;
+            }
+            """)
+            self.size_anim.setEndValue(QSize(120, 44))
+        else:
+            self.title_widget.show()
+            self.controls_widget.show()
+            self.main_layout.setContentsMargins(12, 12, 12, 12)
+            self.main_layout.setSpacing(6)
+            self.time.setStyleSheet("font-size:46px;font-weight:700;")
+            self.card.setStyleSheet("""
+            #Card {
+                background:#232629;
+                color:white;
+                border:1px solid #4c566a;
+                border-radius:14px;
+            }
+            #title_widget, #controls_widget {
+                background: transparent;
+                border: none;
+            }
+            QLineEdit,QSpinBox{
+                background:#31363b;
+                border:1px solid #555;
+                border-radius:8px;
+                padding:6px;
+                color: white;
+            }
+            QToolButton{
+                background:transparent;
+                border:none;
+                color:white;
+                font-size:18px;
+                min-width:28px;
+                min-height:28px;
+            }
+            QToolButton:hover{
+                background:#3b4252;
+                border-radius:6px;
+            }
+            """)
+            self.size_anim.setEndValue(QSize(340, 170))
+
+        self.size_anim.start()
+        self.update_opacity(animate=True)
+
+    def update_opacity(self, animate: bool = True):
+        target = 1.0
+        if self.is_compact and not self.is_hovered:
+            target = 0.35
+
+        if animate:
+            if abs(self.windowOpacity() - target) > 0.01:
+                self.opacity_anim.stop()
+                self.opacity_anim.setStartValue(self.windowOpacity())
+                self.opacity_anim.setEndValue(target)
+                self.opacity_anim.start()
+        else:
+            self.opacity_anim.stop()
+            self.setWindowOpacity(target)
+
+    def on_auto_collapse_timeout(self):
+        if self.running and not self.is_compact:
+            self.set_compact_mode(True)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.is_hovered = True
+        if self.auto_collapse_timer.isActive():
+            self.auto_collapse_timer.stop()
+        self.update_opacity()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.is_hovered = False
+        self.update_opacity()
+        if not self.is_compact and self.running:
+            self.auto_collapse_timer.start(10000)
+
     def update_display(self):
         m,s = divmod(self.remaining,60)
         self.time.setText(f"{m:02}:{s:02}")
@@ -132,10 +267,12 @@ class TimerWindow(QWidget):
             self.running=False
             self.timer.stop()
             self.start_btn.setText("▶")
+            self.set_compact_mode(False)
         else:
             self.running=True
             self.timer.start(1000)
             self.start_btn.setText("⏸")
+            self.set_compact_mode(True)
 
     def reset(self):
         self.running=False
@@ -143,6 +280,7 @@ class TimerWindow(QWidget):
         self.remaining=self.minutes.value()*60
         self.start_btn.setText("▶")
         self.update_display()
+        self.set_compact_mode(False)
 
     def tick(self):
         if self.remaining>0:
@@ -152,6 +290,7 @@ class TimerWindow(QWidget):
             self.timer.stop()
             self.running=False
             self.start_btn.setText("▶")
+            self.set_compact_mode(False)
             self.tray.showMessage(
                 "Timer Finished",
                 self.task.text() or "Time is up!"
@@ -169,15 +308,22 @@ class TimerWindow(QWidget):
 
     def mousePressEvent(self,e):
         if e.button()==Qt.LeftButton:
-            self.drag_pos=e.globalPosition().toPoint()-self.frameGeometry().topLeft()
+            self.press_pos = e.globalPosition().toPoint()
+            self.drag_pos = e.globalPosition().toPoint()-self.frameGeometry().topLeft()
 
     def mouseMoveEvent(self,e):
         if self.drag_pos and e.buttons() & Qt.LeftButton:
             self.move(e.globalPosition().toPoint()-self.drag_pos)
 
     def mouseReleaseEvent(self,e):
-        self.drag_pos=None
-        self.save()
+        if e.button() == Qt.LeftButton:
+            if self.press_pos:
+                dist = (e.globalPosition().toPoint() - self.press_pos).manhattanLength()
+                if dist < 5 and self.is_compact:
+                    self.set_compact_mode(False)
+            self.drag_pos = None
+            self.press_pos = None
+            self.save()
 
     def keyPressEvent(self,e):
         if e.key()==Qt.Key_Space:
@@ -191,6 +337,8 @@ class TimerWindow(QWidget):
 
     def make_sticky(self):
         win_id = int(self.winId())
+        if not win_id:
+            return
         # Try ctypes libX11 first
         try:
             import ctypes
@@ -198,6 +346,14 @@ class TimerWindow(QWidget):
             x11_lib = find_library("X11")
             if x11_lib:
                 x11 = ctypes.cdll.LoadLibrary(x11_lib)
+
+                def handle_x_error(display, event):
+                    return 0
+
+                CMPFUNC = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+                self._x_error_handler = CMPFUNC(handle_x_error)
+                x11.XSetErrorHandler(self._x_error_handler)
+
                 display = x11.XOpenDisplay(None)
                 if display:
                     net_wm_desktop = x11.XInternAtom(display, b"_NET_WM_DESKTOP", False)
@@ -259,7 +415,8 @@ class TimerWindow(QWidget):
 
 
 
-app = QApplication(sys.argv)
-w = TimerWindow()
-w.show()
-sys.exit(app.exec())
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    w = TimerWindow()
+    w.show()
+    sys.exit(app.exec())
