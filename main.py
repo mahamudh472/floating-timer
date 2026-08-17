@@ -73,6 +73,12 @@ class TimerWindow(QWidget):
         self.reset_btn = QToolButton()
         self.reset_btn.setText("⟳")
 
+        self.compact_btn = QToolButton()
+        self.compact_btn.setText("↙")
+        self.compact_btn.setToolTip("Compact View")
+        self.compact_btn.clicked.connect(lambda: self.set_compact_mode(True))
+        self.compact_btn.hide()
+
         self.minutes = QSpinBox()
         self.minutes.setRange(1, 999)
         self.minutes.setSuffix(" min")
@@ -84,6 +90,7 @@ class TimerWindow(QWidget):
         controls.setContentsMargins(0, 0, 0, 0)
         controls.addWidget(self.start_btn)
         controls.addWidget(self.reset_btn)
+        controls.addWidget(self.compact_btn)
         controls.addStretch()
         controls.addWidget(self.minutes)
 
@@ -267,11 +274,13 @@ class TimerWindow(QWidget):
             self.running=False
             self.timer.stop()
             self.start_btn.setText("▶")
+            self.compact_btn.hide()
             self.set_compact_mode(False)
         else:
             self.running=True
             self.timer.start(1000)
             self.start_btn.setText("⏸")
+            self.compact_btn.show()
             self.set_compact_mode(True)
 
     def reset(self):
@@ -279,6 +288,7 @@ class TimerWindow(QWidget):
         self.timer.stop()
         self.remaining=self.minutes.value()*60
         self.start_btn.setText("▶")
+        self.compact_btn.hide()
         self.update_display()
         self.set_compact_mode(False)
 
@@ -290,6 +300,7 @@ class TimerWindow(QWidget):
             self.timer.stop()
             self.running=False
             self.start_btn.setText("▶")
+            self.compact_btn.hide()
             self.set_compact_mode(False)
             self.tray.showMessage(
                 "Timer Finished",
