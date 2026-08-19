@@ -34,7 +34,7 @@ class TimerWindow(QWidget):
         self.auto_collapse_timer.timeout.connect(self.on_auto_collapse_timeout)
 
         self.setWindowFlags(
-            Qt.Window |
+            Qt.Tool |
             Qt.FramelessWindowHint 
             # Qt.WindowStaysOnTopHint
         )
