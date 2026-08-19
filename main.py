@@ -35,8 +35,8 @@ class TimerWindow(QWidget):
 
         self.setWindowFlags(
             Qt.Window |
-            Qt.FramelessWindowHint |
-            Qt.WindowStaysOnTopHint
+            Qt.FramelessWindowHint 
+            # Qt.WindowStaysOnTopHint
         )
 
         self.resize(340, 170)
@@ -231,6 +231,7 @@ class TimerWindow(QWidget):
 
         self.size_anim.start()
         self.update_opacity(animate=True)
+        QTimer.singleShot(250, self.make_sticky)
 
     def update_opacity(self, animate: bool = True):
         target = 1.0
@@ -344,85 +345,60 @@ class TimerWindow(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        QTimer.singleShot(200, self.make_sticky)
+        QTimer.singleShot(500, self.make_sticky)
+        QTimer.singleShot(1500, self.make_sticky)
 
     def make_sticky(self):
-        win_id = int(self.winId())
-        if not win_id:
-            return
-        # Try ctypes libX11 first
+        from Xlib import X, display, protocol
+
         try:
-            import ctypes
-            from ctypes.util import find_library
-            x11_lib = find_library("X11")
-            if x11_lib:
-                x11 = ctypes.cdll.LoadLibrary(x11_lib)
+            d = display.Display()
+            root = d.screen().root
+            win_id = int(self.winId())
+            window = d.create_resource_object("window", win_id)
 
-                def handle_x_error(display, event):
-                    return 0
+            # Show on all virtual desktops
+            desktop_atom = d.intern_atom("_NET_WM_DESKTOP")
 
-                CMPFUNC = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
-                self._x_error_handler = CMPFUNC(handle_x_error)
-                x11.XSetErrorHandler(self._x_error_handler)
-
-                display = x11.XOpenDisplay(None)
-                if display:
-                    net_wm_desktop = x11.XInternAtom(display, b"_NET_WM_DESKTOP", False)
-                    net_wm_state = x11.XInternAtom(display, b"_NET_WM_STATE", False)
-                    kde_activities = x11.XInternAtom(display, b"_KDE_NET_WM_ACTIVITIES", False)
-                    state_skip = x11.XInternAtom(display, b"_NET_WM_STATE_SKIP_TASKBAR", False)
-                    state_above = x11.XInternAtom(display, b"_NET_WM_STATE_ABOVE", False)
-                    state_stays = x11.XInternAtom(display, b"_NET_WM_STATE_STAYS_ON_TOP", False)
-                    
-                    XA_CARDINAL = 6
-                    XA_ATOM = 4
-                    PropModeReplace = 0
-                    
-                    # Remove KDE Activities restriction
-                    x11.XDeleteProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
-                    x11.XDeleteProperty(display, win_id, kde_activities)
-
-                    # Set _NET_WM_DESKTOP to -1 (sticky)
-                    value_desktop = ctypes.c_uint32(0xFFFFFFFF)
-                    x11.XChangeProperty.argtypes = [
-                        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
-                        ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int
-                    ]
-                    x11.XChangeProperty(
-                        display, win_id, net_wm_desktop, XA_CARDINAL, 32,
-                        PropModeReplace, ctypes.byref(value_desktop), 1
-                    )
-                    
-                    # Set _NET_WM_STATE to stays on top + skip taskbar
-                    states = (ctypes.c_ulong * 3)(state_above, state_stays, state_skip)
-                    x11.XChangeProperty(
-                        display, win_id, net_wm_state, XA_ATOM, 32,
-                        PropModeReplace, ctypes.byref(states), 3
-                    )
-                    
-                    x11.XFlush(display)
-                    x11.XCloseDisplay(display)
-                    return
-        except Exception:
-            pass
-
-        # Fallback to subprocess calls
-        try:
-            import subprocess
-            subprocess.run(
-                ["xprop", "-id", str(win_id), "-remove", "_KDE_NET_WM_ACTIVITIES"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            desktop_event = protocol.event.ClientMessage(
+                window=window,
+                client_type=desktop_atom,
+                data=(32, [0xFFFFFFFF, 2, 0, 0, 0]),
             )
-            subprocess.run(
-                ["xprop", "-id", str(win_id), "-f", "_NET_WM_DESKTOP", "32c", "-set", "_NET_WM_DESKTOP", "4294967295"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+
+            root.send_event(
+                desktop_event,
+                event_mask=X.SubstructureRedirectMask |
+                           X.SubstructureNotifyMask,
             )
-            subprocess.run(
-                ["wmctrl", "-i", "-r", str(win_id), "-b", "add,sticky,skip_taskbar"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+
+            # Keep above other windows
+            state_atom = d.intern_atom("_NET_WM_STATE")
+            above_atom = d.intern_atom("_NET_WM_STATE_ABOVE")
+
+            above_event = protocol.event.ClientMessage(
+                window=window,
+                client_type=state_atom,
+                data=(32, [
+                    1,              # _NET_WM_STATE_ADD
+                    above_atom,
+                    0,
+                    0,
+                    0
+                ]),
             )
-        except Exception:
-            pass
+
+            root.send_event(
+                above_event,
+                event_mask=X.SubstructureRedirectMask |
+                           X.SubstructureNotifyMask,
+            )
+
+            d.flush()
+            d.close()
+
+        except Exception as e:
+            print(f"Failed to update window state: {e}")
 
 
 
