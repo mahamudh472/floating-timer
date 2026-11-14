@@ -1,9 +1,11 @@
+import os
 import sys
+import tempfile
 from PySide6.QtCore import Qt, QTimer, QSettings, QPropertyAnimation, QEasingCurve, QSize
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
     QApplication, QWidget, QFrame, QLabel, QLineEdit, QSpinBox,
-    QVBoxLayout, QHBoxLayout, QToolButton,
+    QVBoxLayout, QHBoxLayout, QToolButton, QGraphicsOpacityEffect,
     QSystemTrayIcon, QMenu
 )
 
@@ -12,7 +14,9 @@ class TimerWindow(QWidget):
         super().__init__()
 
         self.setObjectName("TimerWindow")
+        self.setWindowTitle("FloatingTimer")
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_NativeWindow, True)
         self.settings = QSettings("FloatingTimer", "FloatingTimer")
         self.running = False
         self.remaining = 25 * 60
@@ -20,10 +24,6 @@ class TimerWindow(QWidget):
         self.press_pos = None
         self.is_compact = False
         self.is_hovered = False
-
-        self.opacity_anim = QPropertyAnimation(self, b"windowOpacity")
-        self.opacity_anim.setDuration(150)
-        self.opacity_anim.setEasingCurve(QEasingCurve.OutCubic)
 
         self.size_anim = QPropertyAnimation(self, b"size")
         self.size_anim.setDuration(220)
@@ -35,8 +35,8 @@ class TimerWindow(QWidget):
 
         self.setWindowFlags(
             Qt.Tool |
-            Qt.FramelessWindowHint 
-            # Qt.WindowStaysOnTopHint
+            Qt.FramelessWindowHint |
+            Qt.WindowStaysOnTopHint
         )
 
         self.resize(340, 170)
@@ -46,7 +46,13 @@ class TimerWindow(QWidget):
 
         self.card = QFrame()
         self.card.setObjectName("Card")
+        self.card_opacity = QGraphicsOpacityEffect(self.card)
+        self.card.setGraphicsEffect(self.card_opacity)
         root_layout.addWidget(self.card)
+
+        self.opacity_anim = QPropertyAnimation(self.card_opacity, b"opacity")
+        self.opacity_anim.setDuration(150)
+        self.opacity_anim.setEasingCurve(QEasingCurve.OutCubic)
 
         self.task = QLineEdit()
         self.task.setPlaceholderText("Task name...")
@@ -238,15 +244,16 @@ class TimerWindow(QWidget):
         if self.is_compact and not self.is_hovered:
             target = 0.35
 
+        current = self.card_opacity.opacity()
         if animate:
-            if abs(self.windowOpacity() - target) > 0.01:
+            if abs(current - target) > 0.01:
                 self.opacity_anim.stop()
-                self.opacity_anim.setStartValue(self.windowOpacity())
+                self.opacity_anim.setStartValue(current)
                 self.opacity_anim.setEndValue(target)
                 self.opacity_anim.start()
         else:
             self.opacity_anim.stop()
-            self.setWindowOpacity(target)
+            self.card_opacity.setOpacity(target)
 
     def on_auto_collapse_timeout(self):
         if self.running and not self.is_compact:
@@ -318,16 +325,30 @@ class TimerWindow(QWidget):
         self.save()
         event.accept()
 
-    def mousePressEvent(self,e):
-        if e.button()==Qt.LeftButton:
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
             self.press_pos = e.globalPosition().toPoint()
-            self.drag_pos = e.globalPosition().toPoint()-self.frameGeometry().topLeft()
+            self.drag_pos = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            if not self.is_compact:
+                wh = self.windowHandle()
+                if wh and wh.startSystemMove():
+                    e.accept()
+                    return
 
-    def mouseMoveEvent(self,e):
-        if self.drag_pos and e.buttons() & Qt.LeftButton:
-            self.move(e.globalPosition().toPoint()-self.drag_pos)
+    def mouseMoveEvent(self, e):
+        if e.buttons() & Qt.LeftButton:
+            if self.press_pos:
+                dist = (e.globalPosition().toPoint() - self.press_pos).manhattanLength()
+                if self.is_compact and dist < 5:
+                    return
+            wh = self.windowHandle()
+            if wh and wh.startSystemMove():
+                e.accept()
+                return
+            if self.drag_pos:
+                self.move(e.globalPosition().toPoint() - self.drag_pos)
 
-    def mouseReleaseEvent(self,e):
+    def mouseReleaseEvent(self, e):
         if e.button() == Qt.LeftButton:
             if self.press_pos:
                 dist = (e.globalPosition().toPoint() - self.press_pos).manhattanLength()
@@ -345,60 +366,93 @@ class TimerWindow(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        QTimer.singleShot(100, self.make_sticky)
         QTimer.singleShot(500, self.make_sticky)
         QTimer.singleShot(1500, self.make_sticky)
 
     def make_sticky(self):
-        from Xlib import X, display, protocol
-
+        # 1. KDE Plasma (Wayland and X11) via KWin Scripting over D-Bus
         try:
-            d = display.Display()
-            root = d.screen().root
-            win_id = int(self.winId())
-            window = d.create_resource_object("window", win_id)
-
-            # Show on all virtual desktops
-            desktop_atom = d.intern_atom("_NET_WM_DESKTOP")
-
-            desktop_event = protocol.event.ClientMessage(
-                window=window,
-                client_type=desktop_atom,
-                data=(32, [0xFFFFFFFF, 2, 0, 0, 0]),
-            )
-
-            root.send_event(
-                desktop_event,
-                event_mask=X.SubstructureRedirectMask |
-                           X.SubstructureNotifyMask,
-            )
-
-            # Keep above other windows
-            state_atom = d.intern_atom("_NET_WM_STATE")
-            above_atom = d.intern_atom("_NET_WM_STATE_ABOVE")
-
-            above_event = protocol.event.ClientMessage(
-                window=window,
-                client_type=state_atom,
-                data=(32, [
-                    1,              # _NET_WM_STATE_ADD
-                    above_atom,
-                    0,
-                    0,
-                    0
-                ]),
-            )
-
-            root.send_event(
-                above_event,
-                event_mask=X.SubstructureRedirectMask |
-                           X.SubstructureNotifyMask,
-            )
-
-            d.flush()
-            d.close()
-
+            from PySide6.QtDBus import QDBusConnection, QDBusInterface
+            bus = QDBusConnection.sessionBus()
+            if bus.isConnected():
+                kwin = QDBusInterface("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", bus)
+                if kwin.isValid():
+                    pid = os.getpid()
+                    title = self.windowTitle() or "FloatingTimer"
+                    script_code = f"""
+                    var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();
+                    for (var i = 0; i < wins.length; i++) {{
+                        var win = wins[i];
+                        if (win.pid === {pid} || win.caption === "{title}") {{
+                            win.keepAbove = true;
+                            win.onAllDesktops = true;
+                        }}
+                    }}
+                    """
+                    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+                        f.write(script_code)
+                        tmp_path = f.name
+                    plugin_name = f"ft_sticky_{pid}"
+                    reply = kwin.call("loadScript", tmp_path, plugin_name)
+                    if reply and reply.arguments():
+                        script_id = reply.arguments()[0]
+                        # Support Plasma 6 (/Scripting/Script<id>) and Plasma 5 (/<id>)
+                        script_iface = QDBusInterface("org.kde.KWin", f"/Scripting/Script{script_id}", "org.kde.kwin.Script", bus)
+                        if not script_iface.isValid():
+                            script_iface = QDBusInterface("org.kde.KWin", f"/{script_id}", "org.kde.kwin.Script", bus)
+                        script_iface.call("run")
+                        kwin.call("unloadScript", plugin_name)
+                    if os.path.exists(tmp_path):
+                        os.remove(tmp_path)
         except Exception as e:
-            print(f"Failed to update window state: {e}")
+            print(f"Failed to update KWin window state: {e}")
+
+        # 2. X11 / Xlib fallback (active when running under X11/XCB platform)
+        if QApplication.instance().platformName() == "xcb":
+            try:
+                from Xlib import X, display, protocol
+                d = display.Display()
+                root = d.screen().root
+                win_id = int(self.winId())
+                window = d.create_resource_object("window", win_id)
+
+                # Show on all virtual desktops
+                desktop_atom = d.intern_atom("_NET_WM_DESKTOP")
+                desktop_event = protocol.event.ClientMessage(
+                    window=window,
+                    client_type=desktop_atom,
+                    data=(32, [0xFFFFFFFF, 2, 0, 0, 0]),
+                )
+                root.send_event(
+                    desktop_event,
+                    event_mask=X.SubstructureRedirectMask |
+                               X.SubstructureNotifyMask,
+                )
+
+                # Keep above other windows
+                state_atom = d.intern_atom("_NET_WM_STATE")
+                above_atom = d.intern_atom("_NET_WM_STATE_ABOVE")
+                above_event = protocol.event.ClientMessage(
+                    window=window,
+                    client_type=state_atom,
+                    data=(32, [
+                        1,              # _NET_WM_STATE_ADD
+                        above_atom,
+                        0,
+                        0,
+                        0
+                    ]),
+                )
+                root.send_event(
+                    above_event,
+                    event_mask=X.SubstructureRedirectMask |
+                               X.SubstructureNotifyMask,
+                )
+                d.flush()
+                d.close()
+            except Exception as e:
+                print(f"Failed to update X11 window state: {e}")
 
 
 
