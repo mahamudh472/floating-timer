@@ -9,12 +9,31 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon, QMenu
 )
 
+APP_NAME = "FloatingTimer"
+DESKTOP_FILE = "floating-timer"
+
+
+def resource_path(name: str) -> str:
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, name)
+
+
+def app_icon() -> QIcon:
+    icon = QIcon.fromTheme(DESKTOP_FILE)
+    if icon.isNull():
+        icon = QIcon(resource_path("icon.png"))
+    if icon.isNull():
+        icon = QIcon.fromTheme("clock")
+    return icon
+
+
 class TimerWindow(QWidget):
     def __init__(self):
         super().__init__()
 
         self.setObjectName("TimerWindow")
-        self.setWindowTitle("FloatingTimer")
+        self.setWindowTitle(APP_NAME)
+        self.setWindowIcon(app_icon())
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_NativeWindow, True)
         self.settings = QSettings("FloatingTimer", "FloatingTimer")
@@ -144,7 +163,7 @@ class TimerWindow(QWidget):
         self.start_btn.clicked.connect(self.toggle)
         self.reset_btn.clicked.connect(self.reset)
 
-        self.tray = QSystemTrayIcon(QIcon.fromTheme("clock"), self)
+        self.tray = QSystemTrayIcon(app_icon(), self)
         menu = QMenu()
         show = QAction("Show", self)
         quit_act = QAction("Quit", self)
@@ -458,6 +477,9 @@ class TimerWindow(QWidget):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setDesktopFileName(DESKTOP_FILE)
+    app.setWindowIcon(app_icon())
     w = TimerWindow()
     w.show()
     sys.exit(app.exec())
